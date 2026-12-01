@@ -19,6 +19,7 @@ from django.urls import reverse
 from .proceedings import ProceedingsError, build_proceedings, header_defaults, save_uploads
 from .proceedings_publish import CODE_PATTERN, published_directory, generated_directory, publish_proceedings, unpublish_proceedings, download_pdf, publication_disclosure
 from .timetable import build_timetable
+from .timetable_json import export_timetable_json as build_timetable_json
 from .program_excel import export_program, import_program
 from .program_json import export_program_json as build_program_json
 from .program_pdf import ProgramPDFError, export_program_pdf as build_program_pdf
@@ -289,6 +290,17 @@ def export_program_json(request, year):
     meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
     response = HttpResponse(build_program_json(meeting), content_type='application/json; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="{meeting.abbreviation.lower()}_program.json"'
+    return response
+
+
+
+@login_required
+@require_http_methods(['GET'])
+def export_timetable_json(request, year):
+    _require_board_view_permission(request.user)
+    meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
+    response = HttpResponse(build_timetable_json(meeting), content_type='application/json; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{meeting.abbreviation.lower()}_timetable.json"'
     return response
 
 

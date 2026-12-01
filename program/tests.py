@@ -81,6 +81,67 @@ class OrganizerTests(TestCase):
         self.assertEqual(self.move(other_talk, self.session.pk, [other_talk.pk]).status_code, 400)
         self.assertEqual(self.move(self.first, None, [self.first.pk, self.second.pk, other_talk.pk]).status_code, 409)
 
+    def test_timetable_json_download(self):
+        room = Venue.objects.create(annual_meeting=self.meeting, name='A会場')
+        self.session.date = self.meeting.start_date
+        self.session.venue = room
+        self.session.save()
+        self.move(self.first, self.session.pk, [self.first.pk])
+        self.first.status = Presentation.Status.WITHDRAWN
+        self.first.save(update_fields=['status'])
+        Session.objects.create(annual_meeting=self.meeting, name='休憩',
+            date=self.meeting.start_date, start_time=time(11), empty_duration_minutes=15)
+        Session.objects.create(annual_meeting=self.meeting, name='未設定')
+        Session.objects.create(annual_meeting=self.meeting, name='会期外',
+            date=date(2026, 9, 22), start_time=time(10))
+        poster = Session.objects.create(annual_meeting=self.meeting, name='ポスター',
+            kind=Session.Kind.POSTER, date=self.meeting.start_date,
+            start_time=time(13), slot_duration_minutes=90)
+        Session.objects.create(annual_meeting=self.meeting, name='施設報告',
+            kind=Session.Kind.FACILITY_REPORT, poster_session_one=poster,
+            date=self.meeting.start_date, start_time=time(13))
+        Session.objects.create(annual_meeting=self.meeting, name='口頭',
+            kind=Session.Kind.ORAL, date=self.meeting.start_date,
+            start_time=time(15), talk_limit=3, minutes_per_presentation=20)
+        Session.objects.create(annual_meeting=self.meeting, name='空枠',
+            date=self.meeting.start_date, start_time=time(17))
+        other = AnnualMeeting.objects.create(name='翌年会', abbreviation='PASJ2027',
+            start_date=date(2027, 9, 19), end_date=date(2027, 9, 21), location='大阪')
+        url = reverse('export_timetable_json', args=[2026])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Disposition'],
+                         'attachment; filename="pasj2026_timetable.json"')
+        self.assertEqual(response['Content-Type'], 'application/json; charset=utf-8')
+        rows = response.json()
+        self.assertEqual(rows[0], {
+            'date': '2026-09-19', 'start_time': '10:00', 'end_time': '10:20',
+            'session': '加速器', 'session_code': 'FRO', 'kind': 'other', 'room': 'A会場',
+        })
+        self.assertEqual([row['session'] for row in rows], ['加速器', '休憩', 'ポスター', '口頭', '空枠'])
+        self.assertEqual([row['end_time'] for row in rows], ['10:20', '11:15', '14:30', '16:00', '17:30'])
+        self.assertIsNone(rows[1]['room'])
+        self.assertNotContains(response, '第一演題')
+        days, _ = build_timetable(self.meeting)
+        self.assertEqual(len(rows), sum(len(day['sessions']) for day in days))
+        self.assertEqual(self.client.get(reverse('export_timetable_json', args=[other.year])).json(), [])
+        self.assertEqual(self.client.get(reverse('export_timetable_json', args=[2028])).status_code, 404)
+        self.assertEqual(self.client.post(url).status_code, 405)
+        self.assertContains(self.client.get(reverse('organize', args=[2026])), url)
+        self.assertContains(self.client.get(reverse('organize', args=[2026]) + '?tab=timetable'), url)
+
+    def test_timetable_json_download_requires_board_permissions(self):
+        url = reverse('export_timetable_json', args=[2026])
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)
+        reader = get_user_model().objects.create_user('timetable-json-reader')
+        self.client.force_login(reader)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        reader.user_permissions.add(Permission.objects.get(content_type__app_label='program', codename='view_presentation'))
+        self.assertEqual(self.client.get(url).status_code, 403)
+        reader.user_permissions.add(Permission.objects.get(content_type__app_label='program', codename='view_session'))
+        self.assertEqual(self.client.get(url).status_code, 200)
+
     def test_program_json_download(self):
         self.session.date = self.meeting.start_date
         self.session.save()
