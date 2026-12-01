@@ -35,6 +35,7 @@ urlpatterns = [
     path('organize/<int:year>/export-timetable-json/', views.export_timetable_json, name='export_timetable_json'),
     path('organize/<int:year>/export-program-pdf/', views.export_program_pdf, name='export_program_pdf'),
     path('organize/legacy-sessions/', views.organize_legacy, name='organize_legacy'),
+    path('organize/<int:year>/history/', views.work_history, name='work_history'),
     path('organize/<int:year>/', views.organize, name='organize'),
     path('organize/<int:year>/publication/', views.set_timetable_publication, name='set_timetable_publication'),
     path('organize/<int:year>/session/', views.create_session, name='create_session'),

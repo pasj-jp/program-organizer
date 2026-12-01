@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from .storage import ProceedingsStorage
 
 from django.core.exceptions import ValidationError
+from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models, transaction
 from django.db.models import Max
@@ -43,6 +44,23 @@ class AnnualMeeting(models.Model):
             raise ValidationError({'end_date': '会期終了日は開始日以降にしてください。'})
         if self.start_date and type(self).objects.filter(start_date__year=self.start_date.year).exclude(pk=self.pk).exists():
             raise ValidationError({'start_date': f'{self.start_date.year}年の年会は既に登録されています。'})
+
+
+class WorkHistory(models.Model):
+    annual_meeting = models.ForeignKey(AnnualMeeting, on_delete=models.PROTECT, null=True,
+                                      related_name='work_history', verbose_name='年会')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    actor_name = models.CharField('操作ユーザー', max_length=300)
+    created_at = models.DateTimeField('操作日時', auto_now_add=True)
+    action = models.CharField('操作', max_length=100)
+    changes = models.JSONField('変更内容', default=list)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        default_permissions = ('view',)
+        verbose_name = '作業履歴'
+        verbose_name_plural = '作業履歴'
+        indexes = [models.Index(fields=['annual_meeting', '-created_at'])]
 
 
 class Venue(models.Model):

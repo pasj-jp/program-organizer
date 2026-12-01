@@ -1,0 +1,54 @@
+{% load static %}
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>作業履歴 | {{ meeting.name }}</title>
+  <link rel="stylesheet" href="{% static 'program/organize.css' %}?v=10">
+  <link rel="stylesheet" href="{% static 'program/account.css' %}">
+  <style>
+    .history-list{list-style:none;padding:0;max-width:1100px}
+    .history-entry{background:#fff;border:1px solid #ccd6df;border-radius:8px;padding:1rem;margin:1rem 0}
+    .history-entry h2{font-size:1.05rem;margin:0 0 .5rem;overflow-wrap:anywhere}
+    .history-entry time{color:#526070}.history-entry details{margin-top:.75rem}
+    .history-table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:.5rem 0 1rem}
+    th,td{border:1px solid #ccd6df;text-align:left;padding:.5rem;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}
+    .history-pagination{display:flex;gap:1rem;align-items:center}
+  </style>
+</head>
+<body>
+<header><h1>{{ meeting.name }} 作業履歴</h1><a href="{% url 'organize_index' %}">年会一覧</a>{% include 'program/_account_menu.html' %}</header>
+<main>
+  <nav class="page-tabs" aria-label="編成画面">
+    <a href="{% url 'organize' meeting.year %}">セッション編成</a>
+    <a href="{% url 'organize' meeting.year %}?tab=timetable">タイムテーブル</a>
+    <a href="{% url 'work_history' meeting.year %}" aria-current="page">作業履歴</a>
+  </nav>
+  <p>編成画面で行った変更を新しい順に表示します。履歴機能の導入前の操作や、管理画面・管理コマンドからの変更は含みません。</p>
+  <form method="get"><label for="history-query">ユーザー名・操作で検索</label> <input id="history-query" type="search" name="q" value="{{ query }}"> <button type="submit">検索</button></form>
+  <p>{{ page_obj.paginator.count }}件</p>
+  <ol class="history-list">
+    {% for entry in page_obj %}
+    <li class="history-entry">
+      <h2>{{ entry.action }} — {{ entry.actor_name }}</h2>
+      <time datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:'Y/m/d H:i:s' }}（日本時間）</time>
+      <details><summary>変更内容（{{ entry.changes|length }}件）</summary>
+        {% for change in entry.changes %}
+        <p>{{ change.operation }}：{{ change.target }}</p>
+        <div class="history-table-wrap"><table><thead><tr><th scope="col">項目</th><th scope="col">変更前</th><th scope="col">変更後</th></tr></thead>
+          <tbody>{% for field in change.fields %}<tr><th scope="row">{{ field.label }}</th><td>{{ field.before|default:'—' }}</td><td>{{ field.after|default:'—' }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% endfor %}
+      </details>
+    </li>
+    {% empty %}<li>該当する作業履歴はありません。</li>{% endfor %}
+  </ol>
+  <nav class="history-pagination" aria-label="履歴のページ切り替え">
+    {% if page_obj.has_previous %}<a href="?q={{ query|urlencode }}&amp;page={{ page_obj.previous_page_number }}">前へ</a>{% endif %}
+    <span>{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}<a href="?q={{ query|urlencode }}&amp;page={{ page_obj.next_page_number }}">次へ</a>{% endif %}
+  </nav>
+</main>
+</body>
+</html>

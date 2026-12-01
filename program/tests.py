@@ -1828,3 +1828,126 @@ class ProceedingsBuildTests(TestCase):
         self.user.user_permissions.remove(Permission.objects.get(
             content_type__app_label='program', codename='change_presentation'))
         self.assertEqual(self.client.post(self.url, {'action': 'unpublish'}).status_code, 403)
+
+
+class WorkHistoryTests(TestCase):
+    def setUp(self):
+        from .models import WorkHistory
+        self.history = WorkHistory
+        self.user = get_user_model().objects.create_superuser('history-editor', 'history@example.com', 'secret')
+        self.client.force_login(self.user)
+        self.meeting = AnnualMeeting.objects.create(name='履歴テスト', abbreviation='HISTORY',
+            start_date=date(2026, 9, 19), end_date=date(2026, 9, 21), location='東京')
+        self.session = Session.objects.create(annual_meeting=self.meeting, name='口頭枠',
+            code='HIST', kind=Session.Kind.ORAL, talk_limit=3)
+        self.talk = Presentation.objects.create(annual_meeting=self.meeting, submission_number='001',
+            title='履歴対象の演題', presentation_format='口頭発表', category_first='加速器')
+
+    def move(self, session_id):
+        return self.client.post(reverse('move_presentation'), json.dumps({
+            'presentation_id': self.talk.pk, 'session_id': session_id,
+            'order': [self.talk.pk], 'meeting_id': self.meeting.pk,
+        }), content_type='application/json')
+
+    def test_move_records_actor_assignment_and_automatic_number(self):
+        self.assertEqual(self.move(self.session.pk).status_code, 200)
+        entry = self.history.objects.get()
+        self.assertEqual(entry.actor, self.user)
+        self.assertEqual(entry.actor_name, 'history-editor')
+        self.assertEqual(entry.annual_meeting, self.meeting)
+        self.assertIsNotNone(entry.created_at)
+        talk_change = next(change for change in entry.changes if '履歴対象の演題' in change['target'])
+        number = next(field for field in talk_change['fields'] if field['label'] == 'プログラム番号')
+        self.assertEqual(number['before'], '')
+        self.assertEqual(number['after'], 'HIST01')
+        response = self.client.get(reverse('work_history', args=[2026]))
+        self.assertContains(response, 'history-editor')
+        self.assertContains(response, 'HIST01')
+        self.assertContains(self.client.get(reverse('organize', args=[2026])), reverse('work_history', args=[2026]))
+
+    def test_invalid_denied_and_unchanged_operations_are_not_recorded(self):
+        self.assertEqual(self.move(999999).status_code, 404)
+        self.assertFalse(self.history.objects.exists())
+        url = reverse('set_timetable_publication', args=[2026])
+        self.client.post(url, {'published': 'false'})
+        self.client.post(url, {'published': 'invalid'})
+        self.assertFalse(self.history.objects.exists())
+        reader = get_user_model().objects.create_user('no-permission')
+        self.client.force_login(reader)
+        self.assertEqual(self.client.post(url, {'published': 'true'}).status_code, 403)
+        self.assertEqual(self.client.get(reverse('work_history', args=[2026])).status_code, 403)
+        self.assertFalse(self.history.objects.exists())
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse('work_history', args=[2026])).status_code, 302)
+
+    def test_history_failure_rolls_back_mutation(self):
+        with patch('program.history.WorkHistory.objects.create', side_effect=RuntimeError('history unavailable')):
+            with self.assertRaises(RuntimeError):
+                self.move(self.session.pk)
+        self.talk.refresh_from_db()
+        self.assertIsNone(self.talk.session_id)
+        self.assertIsNone(self.talk.program_number)
+        self.assertFalse(self.history.objects.exists())
+
+    def test_history_is_separated_by_meeting_searchable_and_paginated(self):
+        other = AnnualMeeting.objects.create(name='別年会', abbreviation='HISTORY2',
+            start_date=date(2027, 9, 19), end_date=date(2027, 9, 21), location='東京')
+        for i in range(32):
+            self.history.objects.create(annual_meeting=self.meeting, actor=self.user,
+                actor_name='history-editor', action=f'操作{i}')
+        self.history.objects.create(annual_meeting=other, actor=self.user, actor_name='別ユーザー', action='秘密の操作')
+        url = reverse('work_history', args=[2026])
+        response = self.client.get(url)
+        self.assertEqual(len(response.context['page_obj']), 30)
+        self.assertNotContains(response, '秘密の操作')
+        self.assertEqual(len(self.client.get(url, {'page': 2}).context['page_obj']), 2)
+        self.assertEqual(self.client.get(url, {'q': '存在しない'}).context['page_obj'].paginator.count, 0)
+        self.assertEqual(self.client.get(url, {'q': '操作31'}).context['page_obj'].paginator.count, 1)
+        reader = get_user_model().objects.create_user('history-reader')
+        reader.user_permissions.set(Permission.objects.filter(codename__in=['view_presentation', 'view_session']))
+        self.client.force_login(reader)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_actor_name_survives_user_deletion_and_html_is_escaped(self):
+        self.client.post(reverse('set_timetable_publication', args=[2026]), {'published': 'true'})
+        entry = self.history.objects.get()
+        entry.actor_name = '<script>alert(1)</script>'
+        entry.save()
+        self.user.delete()
+        entry.refresh_from_db()
+        self.assertIsNone(entry.actor_id)
+        reader = get_user_model().objects.create_superuser('replacement', 'r@example.com', 'secret')
+        self.client.force_login(reader)
+        response = self.client.get(reverse('work_history', args=[2026]))
+        self.assertContains(response, '&lt;script&gt;alert(1)&lt;/script&gt;')
+        self.assertNotContains(response, '<script>alert(1)</script>')
+
+    def test_excel_import_records_changes_and_rejected_import_has_no_history(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.session.date = self.meeting.start_date
+        self.session.start_time = time(9)
+        self.session.venue = Venue.objects.create(annual_meeting=self.meeting, name='A会場')
+        self.session.save()
+        self.move(self.session.pk)
+        initial_count = self.history.objects.count()
+        workbook = load_workbook(BytesIO(export_program(self.meeting)))
+        workbook.active.cell(2, 34).value = 'Excelで変更した題目'
+        output = BytesIO()
+        workbook.save(output)
+        url = reverse('import_program_excel', args=[2026])
+        response = self.client.post(url, {'file': SimpleUploadedFile('program.xlsx', output.getvalue())})
+        self.assertEqual(response.status_code, 302)
+        self.talk.refresh_from_db()
+        self.assertEqual(self.talk.title, 'Excelで変更した題目')
+        self.assertEqual(self.history.objects.count(), initial_count + 1)
+        entry = self.history.objects.first()
+        self.assertEqual(entry.action, 'プログラムExcel取り込み')
+        self.assertIn('Excelで変更した題目', str(entry.changes))
+        workbook.active.cell(2, 10).value = date(2028, 1, 1)
+        workbook.active.cell(2, 34).value = '取り込まれない題目'
+        output = BytesIO()
+        workbook.save(output)
+        self.client.post(url, {'file': SimpleUploadedFile('program.xlsx', output.getvalue())})
+        self.talk.refresh_from_db()
+        self.assertEqual(self.talk.title, 'Excelで変更した題目')
+        self.assertEqual(self.history.objects.count(), initial_count + 1)

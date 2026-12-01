@@ -11,7 +11,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.http import require_POST
 from django.views.decorators.cache import never_cache
-from .models import AnnualMeeting, Presentation, Session
+from .models import AnnualMeeting, Presentation, Session, WorkHistory
+from .history import record_work
+from django.core.paginator import Paginator
 from .forms import AbstractExcelImportForm, BoardPresentationForm, ProgramExcelImportForm, SessionChairsForm, SessionForm
 from .forms import ProceedingsUploadForm, ProceedingsBuildForm, ProceedingsMetadataForm
 from .proceedings_json import METADATA_FILE, COPYRIGHT_NOTICE
@@ -223,6 +225,7 @@ def _organize_board(request, meeting, session_form=None, program_form=None, abst
 
 @login_required
 @require_POST
+@record_work('セッション作成')
 def create_session(request, year):
     _require_permissions(request.user, 'add_session')
     meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
@@ -240,6 +243,7 @@ def create_session(request, year):
 
 @login_required
 @require_POST
+@record_work('プログラムExcel取り込み')
 def import_program_excel(request, year):
     permissions = ('add_session', 'change_session', 'add_presentation', 'change_presentation', 'add_venue')
     _require_permissions(request.user, *permissions)
@@ -258,6 +262,7 @@ def import_program_excel(request, year):
 
 @login_required
 @require_POST
+@record_work('アブストラクトExcel取り込み')
 def import_abstract_excel(request, year):
     _require_permissions(request.user, 'add_presentation')
     meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
@@ -322,6 +327,7 @@ def export_program_pdf(request, year):
 
 @login_required
 @require_http_methods(['GET', 'POST'])
+@record_work('演題編集')
 def edit_presentation(request, presentation_id):
     _require_permissions(request.user, 'change_presentation')
     talk = get_object_or_404(Presentation, pk=presentation_id)
@@ -335,6 +341,7 @@ def edit_presentation(request, presentation_id):
 
 @login_required
 @require_http_methods(['GET', 'POST'])
+@record_work('セッション編集')
 def edit_session(request, session_id):
     _require_permissions(request.user, 'change_session')
     session = get_object_or_404(Session, pk=session_id)
@@ -368,6 +375,7 @@ def edit_session(request, session_id):
 
 @login_required
 @require_http_methods(['GET', 'POST'])
+@record_work('座長編集')
 def edit_session_chairs(request, session_id):
     _require_permissions(request.user, 'change_session')
     session = get_object_or_404(Session, pk=session_id, kind=Session.Kind.ORAL)
@@ -382,6 +390,7 @@ def edit_session_chairs(request, session_id):
 
 @login_required
 @require_POST
+@record_work('セッション並び替え')
 def reorder_sessions(request, year):
     _require_permissions(request.user, 'change_session')
     meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
@@ -398,6 +407,7 @@ def reorder_sessions(request, year):
 
 @login_required
 @require_POST
+@record_work('演題割り当て・並び替え')
 def move_presentation(request):
     _require_permissions(request.user, 'change_presentation')
     try:
@@ -448,6 +458,7 @@ def timetable(request, year):
 
 @login_required
 @require_POST
+@record_work('タイムテーブル公開設定')
 def set_timetable_publication(request, year):
     _require_board_view_permission(request.user)
     _require_permissions(request.user, 'change_annualmeeting')
@@ -475,6 +486,7 @@ def _render_timetable(request, meeting, editing):
 
 @login_required
 @require_POST
+@record_work('セッション日時・部屋変更')
 def move_session_time(request, year):
     _require_permissions(request.user, 'change_session')
     try:
@@ -507,3 +519,19 @@ def move_session_time(request, year):
     return JsonResponse({'ok': True, 'date': session.date.isoformat(), 'venue_id': session.venue_id,
                          'start_time': session.start_time.strftime('%H:%M'),
                          'end_time': session.end_time.strftime('%H:%M') if session.end_time else ''})
+
+
+@never_cache
+@login_required
+@require_http_methods(['GET'])
+def work_history(request, year):
+    _require_board_view_permission(request.user)
+    meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
+    entries = WorkHistory.objects.filter(annual_meeting=meeting)
+    query = request.GET.get('q', '').strip()
+    if query:
+        entries = entries.filter(Q(actor_name__icontains=query) | Q(action__icontains=query))
+    return render(request, 'program/work_history.html', {
+        'meeting': meeting, 'page_obj': Paginator(entries, 30).get_page(request.GET.get('page')),
+        'query': query,
+    })
