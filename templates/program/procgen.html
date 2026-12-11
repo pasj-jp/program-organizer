@@ -23,7 +23,7 @@ header #proceedings-publish{display:flex;align-items:center;flex-wrap:wrap;gap:.
 <div class="proceedings-content">
 {% if can_upload %}<form id="proceedings-upload" method="post" enctype="multipart/form-data">
 {% csrf_token %}
-<p>ファイル名を「プログラムコード.pdf」（例: FRP001.pdf）にしてアップロードしてください。PDFのみ、1ファイル50MBまで。同じ演題に再アップロードすると差し替わります。</p>
+<p>ファイル名を「プログラムコード.pdf」（例: FRP001.pdf）にしてアップロードしてください。PDFのみ、1ファイル200MBまで。同じ演題に再アップロードすると差し替わります。</p>
 <div id="pdf-drop-zone" class="drop-zone">
 <p>PDFをここにドラッグ＆ドロップ、または下のボタンから複数選択してください。</p>
 {{ form.as_p }}

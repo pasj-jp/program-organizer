@@ -46,8 +46,8 @@ class ProceedingsUploadForm(forms.Form):
     def validate_upload(self, upload):
         if not upload.name.endswith('.pdf') or not upload.name[:-4]:
             raise forms.ValidationError('ファイル名はプログラムコード.pdf（例: FRP001.pdf）にしてください。')
-        if upload.size > 50 * 1024 * 1024:
-            raise forms.ValidationError('PDFは50MB以下にしてください。')
+        if upload.size > 200 * 1024 * 1024:
+            raise forms.ValidationError('PDFは200MB以下にしてください。')
         header = upload.read(8)
         upload.seek(0)
         if not header.startswith(b'%PDF-'):
