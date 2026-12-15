@@ -34,3 +34,10 @@ class ProceedingsStorage(FileSystemStorage):
             if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
         return name
+
+
+@deconstructible
+class SlidesStorage(ProceedingsStorage):
+    @property
+    def base_location(self):
+        return settings.SLIDES_ROOT

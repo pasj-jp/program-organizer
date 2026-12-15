@@ -19,6 +19,9 @@ urlpatterns = [
     path('reset/done/', auth_views.PasswordResetCompleteView.as_view(
         template_name='registration/password_reset_complete.html'), name='password_reset_complete'),
     path('organize/', RedirectView.as_view(pattern_name='organize_index', query_string=True)),
+    path('slides/', views.slides_index, name='slides_index'),
+    path('slides/<int:year>/', views.slides, name='slides'),
+    path('slides/<int:year>/<str:program_code>/pdf/', views.slides_pdf, name='slides_pdf'),
     path('procgen/', views.procgen_index, name='procgen_index'),
     path('procgen/<int:year>/download/', views.proceedings_download, name='proceedings_download'),
     path('procgen/<int:year>/', views.procgen, name='procgen'),
@@ -41,6 +44,7 @@ urlpatterns = [
     path('organize/<int:year>/session/', views.create_session, name='create_session'),
     path('organize/<int:year>/move-session-time/', views.move_session_time, name='move_session_time'),
     path('timetable/<int:year>/', views.timetable, name='timetable_legacy'),
+    path('<int:year>/web_publish/<str:program_code>_oral.pdf', views.slides_pdf, {'public': True}, name='published_slides_pdf'),
     path('<int:year>/web_publish/<str:program_code>.pdf', views.published_proceedings_pdf, name='published_proceedings_pdf'),
     path('<int:year>/', views.timetable, name='timetable'),
     path('timetable/', views.timetable_index, name='timetable_index'),

@@ -1951,3 +1951,106 @@ class WorkHistoryTests(TestCase):
         self.talk.refresh_from_db()
         self.assertEqual(self.talk.title, 'Excelで変更した題目')
         self.assertEqual(self.history.objects.count(), initial_count + 1)
+
+
+class SlidesTests(TestCase):
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from django.test import override_settings
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        override = override_settings(SLIDES_ROOT=self.directory.name)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.user = get_user_model().objects.create_user('slides-editor')
+        self.user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='program', codename__in=['view_presentation', 'change_presentation']))
+        self.client.force_login(self.user)
+        self.meeting = AnnualMeeting.objects.create(name='年会2027', abbreviation='S2027',
+            start_date=date(2027, 9, 1), end_date=date(2027, 9, 3))
+        self.other = AnnualMeeting.objects.create(name='年会2028', abbreviation='S2028',
+            start_date=date(2028, 9, 1), end_date=date(2028, 9, 3))
+        self.talk = Presentation.objects.create(annual_meeting=self.meeting,
+            submission_number='1', program_number='FROA01', title='スライド対象', status='withdrawn')
+        self.other_talk = Presentation.objects.create(annual_meeting=self.other,
+            submission_number='1', program_number='FROA01', title='別年会')
+        self.url = reverse('slides', args=[2027])
+        self.public_url = reverse('published_slides_pdf', args=[2027, 'FROA01'])
+
+    def pdf(self, name='FROA01_oral.pdf', content=b'%PDF-1.4\n%%EOF\n'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return SimpleUploadedFile(name, content, content_type='application/pdf')
+
+    def test_upload_replace_and_year_isolation(self):
+        self.assertContains(self.client.get(reverse('slides_index')), self.url)
+        self.assertContains(self.client.get(self.url), '発表取り消し')
+        self.assertNotContains(self.client.get(self.url), '別年会')
+        self.assertRedirects(self.client.post(self.url, {'file': self.pdf()}), self.url)
+        self.talk.refresh_from_db()
+        self.other_talk.refresh_from_db()
+        self.assertFalse(self.other_talk.slides_file)
+        self.assertEqual(self.talk.slides_file.name, '2027/FROA01_oral.pdf')
+        self.assertFalse(self.talk.proceedings_file)
+        data = b'%PDF-1.4\nreplacement\n%%EOF'
+        self.client.post(self.url, {'file': self.pdf(content=data)})
+        response = self.client.get(reverse('slides_pdf', args=[2027, 'FROA01']))
+        self.assertEqual(b''.join(response.streaming_content), data)
+        self.assertEqual(self.client.get(reverse('slides', args=[2029])).status_code, 404)
+
+    def test_validation_rejects_entire_batch(self):
+        for name, content in [('FROA01.pdf', b'%PDF-1.4'), ('FROA01_oral.txt', b'%PDF-1.4'),
+                              ('UNKNOWN_oral.pdf', b'%PDF-1.4'), ('FROA01_oral.pdf', b'not pdf')]:
+            with self.subTest(name=name, content=content):
+                response = self.client.post(self.url, {'file': [self.pdf(), self.pdf(name, content)]})
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context['form'].errors)
+                self.talk.refresh_from_db()
+                self.assertFalse(self.talk.slides_file)
+
+    def test_public_url_routes(self):
+        from django.urls import resolve
+        self.assertEqual(self.public_url, '/2027/web_publish/FROA01_oral.pdf')
+        slide = resolve(self.public_url)
+        self.assertEqual(slide.url_name, 'published_slides_pdf')
+        self.assertEqual(slide.kwargs['program_code'], 'FROA01')
+        proceedings = resolve('/2027/web_publish/FROA01.pdf')
+        self.assertEqual(proceedings.url_name, 'published_proceedings_pdf')
+        self.assertEqual(proceedings.kwargs['program_code'], 'FROA01')
+
+    def test_publication_and_live_replacement(self):
+        from django.test import Client
+        public = Client()
+        self.client.post(self.url, {'file': self.pdf()})
+        self.assertEqual(public.get(self.public_url).status_code, 404)
+        self.client.post(self.url, {'action': 'publish'})
+        response = public.get(self.public_url)
+        self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4\n%%EOF\n')
+        data = b'%PDF-1.4\nnew\n%%EOF'
+        self.client.post(self.url, {'file': self.pdf(content=data)})
+        self.assertEqual(b''.join(public.get(self.public_url).streaming_content), data)
+        self.client.post(self.url, {'action': 'unpublish'})
+        self.assertEqual(public.get(self.public_url).status_code, 404)
+        self.assertEqual(public.get(reverse('slides_pdf', args=[2027, 'FROA01'])).status_code, 302)
+        self.assertEqual(public.get(self.url).status_code, 302)
+
+    def test_permissions(self):
+        self.user.user_permissions.remove(Permission.objects.get(codename='change_presentation'))
+        self.assertNotContains(self.client.get(self.url), 'id="proceedings-upload"')
+        for data in ({'action': 'publish'}, {'action': 'unpublish'}, {'file': self.pdf()}):
+            self.assertEqual(self.client.post(self.url, data).status_code, 403)
+        self.user.user_permissions.clear()
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_renumber_keeps_file_and_blocks_collision(self):
+        self.client.post(self.url, {'file': self.pdf()})
+        Presentation.objects.filter(pk=self.talk.pk).update(program_number='FROA02')
+        new_talk = Presentation.objects.create(annual_meeting=self.meeting,
+            submission_number='2', program_number='FROA01', title='新しい演題')
+        response = self.client.post(self.url, {'file': self.pdf()})
+        self.assertTrue(response.context['form'].errors)
+        new_talk.refresh_from_db()
+        self.assertFalse(new_talk.slides_file)
+        self.assertEqual(self.client.get(reverse('slides_pdf', args=[2027, 'FROA02'])).status_code, 200)
+        self.assertRedirects(self.client.post(self.url, {'file': self.pdf('FROA02_oral.pdf')}), self.url)
+        self.talk.refresh_from_db()
+        self.assertEqual(self.talk.slides_file.name, '2027/FROA02_oral.pdf')

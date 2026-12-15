@@ -63,6 +63,31 @@ class ProceedingsUploadForm(forms.Form):
         return presentation
 
 
+class SlidesUploadForm(ProceedingsUploadForm):
+    file = MultipleFileField(label='発表スライドPDF', widget=MultipleFileInput(
+        attrs={'accept': '.pdf,application/pdf', 'aria-describedby': 'selected-files'}))
+
+    def validate_upload(self, upload):
+        import re
+        from .models import slides_upload_path
+        if not re.fullmatch(r'[A-Za-z0-9_-]+_oral\.pdf', upload.name):
+            raise forms.ValidationError('ファイル名はプログラムコード_oral.pdf（例: FROA01_oral.pdf）にしてください。')
+        if upload.size > 200 * 1024 * 1024:
+            raise forms.ValidationError('PDFは200MB以下にしてください。')
+        header = upload.read(8)
+        upload.seek(0)
+        if not header.startswith(b'%PDF-'):
+            raise forms.ValidationError('PDF形式のファイルを選択してください。')
+        talk = Presentation.objects.filter(
+            annual_meeting=self.meeting, program_number=upload.name[:-9]).first()
+        if talk is None:
+            raise forms.ValidationError('この年会にファイル名と一致するプログラムコードの演題がありません。')
+        destination = slides_upload_path(talk, upload.name)
+        if Presentation.objects.filter(slides_file=destination).exclude(pk=talk.pk).exists():
+            raise forms.ValidationError('この保存先には再採番前の別演題のPDFがあります。保存済みPDFの配置を確認してください。')
+        return talk
+
+
 class ProceedingsMetadataForm(forms.Form):
     title = forms.CharField(label='タイトル', max_length=200)
     pdfBaseURL = forms.URLField(label='PDFの基準URL', max_length=2000,

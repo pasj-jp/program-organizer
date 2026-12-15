@@ -17,7 +17,7 @@ header #proceedings-publish{display:flex;align-items:center;flex-wrap:wrap;gap:.
 <strong>{{ has_published_proceedings|yesno:'公開中,非公開' }}</strong>
 </form>{% endif %}
 {% include 'program/_account_menu.html' %}</header><main>
-<nav><a href="{% url 'procgen_index' %}">年会選択</a> / <a href="{% url 'organize' meeting.year %}">セッション編成</a></nav>
+<nav><a href="{% url 'procgen_index' %}">年会選択</a> / <a href="{% url 'organize' meeting.year %}">セッション編成</a> / <a href="{% url 'slides' meeting.year %}">発表スライド</a></nav>
 {% for message in messages %}<p class="{{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
 <div class="proceedings-layout">
 <div class="proceedings-content">

@@ -535,3 +535,64 @@ def work_history(request, year):
         'meeting': meeting, 'page_obj': Paginator(entries, 30).get_page(request.GET.get('page')),
         'query': query,
     })
+
+
+@login_required
+def slides_index(request):
+    _require_permissions(request.user, 'view_presentation')
+    return render(request, 'program/slides_index.html', {'meetings': AnnualMeeting.objects.all()})
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def slides(request, year):
+    from .forms import SlidesUploadForm
+    _require_permissions(request.user, 'view_presentation')
+    meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
+    form = SlidesUploadForm(request.POST if request.method == 'POST' else None,
+                            request.FILES or None, meeting=meeting)
+    if request.method == 'POST':
+        _require_permissions(request.user, 'change_presentation')
+        action = request.POST.get('action')
+        if action in ('publish', 'unpublish'):
+            AnnualMeeting.objects.filter(pk=meeting.pk).update(slides_published=action == 'publish')
+            messages.success(request, '発表スライドを公開しました。' if action == 'publish' else '発表スライドを非公開にしました。')
+            return redirect('slides', year=year)
+        if form.is_valid():
+            for talk, upload in form.uploads:
+                old_name = talk.slides_file.name
+                talk.slides_file.save(upload.name, upload, save=False)
+                Presentation.objects.filter(pk=talk.pk).update(slides_file=talk.slides_file.name)
+                if old_name and old_name != talk.slides_file.name:
+                    talk.slides_file.storage.delete(old_name)
+            messages.success(request, f'{len(form.uploads)}件のPDFをアップロードしました。')
+            return redirect('slides', year=year)
+    talks = list(meeting.presentations.prefetch_related('authors').order_by('program_number', 'submission_number'))
+    return render(request, 'program/slides.html', {
+        'meeting': meeting, 'form': form, 'presentations': talks,
+        'uploaded_count': sum(bool(t.slides_file and t.program_number) for t in talks),
+        'can_upload': request.user.has_perm('program.change_presentation'),
+    })
+
+
+@require_http_methods(['GET', 'HEAD'])
+@never_cache
+def slides_pdf(request, year, program_code, public=False):
+    meeting = get_object_or_404(AnnualMeeting, start_date__year=year)
+    if public:
+        if not meeting.slides_published:
+            raise Http404
+    else:
+        if not request.user.is_authenticated:
+            from django.contrib.auth.views import redirect_to_login
+            return redirect_to_login(request.get_full_path())
+        _require_permissions(request.user, 'view_presentation')
+    talk = get_object_or_404(Presentation, annual_meeting=meeting, program_number=program_code)
+    if not talk.slides_file:
+        raise Http404
+    try:
+        pdf = talk.slides_file.open('rb')
+    except FileNotFoundError:
+        raise Http404
+    return FileResponse(pdf, as_attachment=not public, filename=f'{program_code}_oral.pdf',
+                        content_type='application/pdf')

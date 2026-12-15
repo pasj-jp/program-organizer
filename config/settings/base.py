@@ -46,3 +46,5 @@ PROCEEDINGS_FONT_DIR = Path(os.environ.get('PROCEEDINGS_FONT_DIR', str(BASE_DIR 
 
 # Processed public PDFs; keep separate from submitted originals.
 PROCEEDINGS_PUBLISH_ROOT = Path(os.environ.get('PROCEEDINGS_PUBLISH_ROOT', str(BASE_DIR / 'published_proceedings')))
+
+SLIDES_ROOT = Path(os.environ.get('SLIDES_ROOT', str(BASE_DIR / 'slides_files')))

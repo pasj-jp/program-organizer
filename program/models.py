@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from .storage import ProceedingsStorage
+from .storage import ProceedingsStorage, SlidesStorage
 
 from django.core.exceptions import ValidationError
 from django.conf import settings
@@ -16,6 +16,10 @@ def proceedings_upload_path(instance, filename):
     return f'{instance.annual_meeting.year}/{code}.pdf'
 
 
+def slides_upload_path(instance, filename):
+    return proceedings_upload_path(instance, filename)[:-4] + "_oral.pdf"
+
+
 class AnnualMeeting(models.Model):
     name = models.CharField('年会名', max_length=200)
     abbreviation = models.CharField('略称', max_length=50, unique=True, validators=[
@@ -24,6 +28,7 @@ class AnnualMeeting(models.Model):
     start_date = models.DateField('会期開始日')
     end_date = models.DateField('会期終了日')
     location = models.CharField('会場', max_length=200)
+    slides_published = models.BooleanField('発表スライドを公開', default=False)
     timetable_published = models.BooleanField('タイムテーブルを公開', default=False)
 
     class Meta:
@@ -244,6 +249,8 @@ class Presentation(models.Model):
     affiliation_text = models.TextField('著者所属情報', blank=True)
     affiliation_text_en = models.TextField('著者所属情報（英語）', blank=True)
     program_number = models.CharField('プログラム番号', max_length=50, null=True, blank=True)
+    slides_file = models.FileField('発表スライドPDF', upload_to=slides_upload_path,
+                                   storage=SlidesStorage(), blank=True)
     proceedings_file = models.FileField('プロシーディングスPDF', upload_to=proceedings_upload_path,
                                        storage=ProceedingsStorage(), blank=True)
     session = models.ForeignKey(Session, verbose_name='セッション', on_delete=models.SET_NULL, null=True, blank=True, related_name='presentations')
