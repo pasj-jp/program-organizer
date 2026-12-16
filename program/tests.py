@@ -1522,6 +1522,30 @@ class ProceedingsBuildTests(TestCase):
         self.client.post(self.url, {'action': 'unpublish'})
         self.assertContains(self.metadata(), 'メタデータ付きの公開済みPDFがありません')
 
+    def test_metadata_includes_only_available_public_slides(self):
+        from django.core.files.base import ContentFile
+        from django.test import Client
+        import tempfile
+
+        self.assign(self.talk)
+        self.save_pdf(self.talk, self.pdf_bytes())
+        self.build()
+        self.publish()
+        with tempfile.TemporaryDirectory() as root, self.settings(SLIDES_ROOT=root):
+            self.talk.slides_file.save('slides.pdf', ContentFile(self.pdf_bytes()))
+            self.assertIsNone(self.metadata().json()['records'][0]['slides_url'])
+            AnnualMeeting.objects.filter(pk=self.meeting.pk).update(slides_published=True)
+            record = self.metadata().json()['records'][0]
+            self.assertEqual(record['slides_url'], 'http://testserver' + reverse(
+                'published_slides_pdf', args=[2027, self.talk.program_number]))
+            public = Client().get(record['slides_url'])
+            self.assertEqual(public.status_code, 200)
+            public.close()
+            self.talk.slides_file.storage.delete(self.talk.slides_file.name)
+            self.assertIsNone(self.metadata().json()['records'][0]['slides_url'])
+            Presentation.objects.filter(pk=self.talk.pk).update(slides_file='')
+            self.assertIsNone(self.metadata().json()['records'][0]['slides_url'])
+
     def test_metadata_publication_time_and_settings_dialog(self):
         from datetime import datetime, timezone
         from unittest.mock import patch

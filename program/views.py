@@ -64,6 +64,14 @@ def procgen(request, year):
         except (FileNotFoundError, NotADirectoryError):
             metadata_form.add_error(None, 'メタデータ付きの公開済みPDFがありません。加工済みPDFを生成し、公開内容に反映してください。')
         else:
+            slides = {}
+            if meeting.slides_published:
+                for talk in Presentation.objects.filter(annual_meeting=meeting).exclude(slides_file=''):
+                    if talk.program_number and talk.slides_file.storage.exists(talk.slides_file.name):
+                        slides[(talk.submission_number, talk.program_number)] = request.build_absolute_uri(
+                            reverse('published_slides_pdf', args=[year, talk.program_number]))
+            for record in records:
+                record['slides_url'] = slides.get((record.get('submission_id'), record['talk_id']))
             data = dict(year=str(year), **metadata_form.cleaned_data,
                         disclosure=publication_disclosure(year), records=records)
             response = HttpResponse(json.dumps(data, ensure_ascii=False, indent=2) + '\n',
