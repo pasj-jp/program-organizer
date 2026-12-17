@@ -64,6 +64,10 @@ def procgen(request, year):
         except (FileNotFoundError, NotADirectoryError):
             metadata_form.add_error(None, 'メタデータ付きの公開済みPDFがありません。加工済みPDFを生成し、公開内容に反映してください。')
         else:
+            withdrawn_ids = set(meeting.presentations.filter(
+                status=Presentation.Status.WITHDRAWN).values_list('submission_number', flat=True))
+            records = [record for record in records
+                       if record.get('submission_id') not in withdrawn_ids]
             slides = {}
             if meeting.slides_published:
                 for talk in Presentation.objects.filter(annual_meeting=meeting).exclude(slides_file=''):

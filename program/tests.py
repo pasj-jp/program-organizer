@@ -1493,7 +1493,6 @@ class ProceedingsBuildTests(TestCase):
         missing = Presentation.objects.create(annual_meeting=self.meeting, submission_number='2',
             program_number='ZZ02', title='PDFなし')
         self.assign(missing, 2)
-        Presentation.objects.filter(pk=self.talk.pk).update(status='withdrawn')
         self.save_pdf(self.talk, self.pdf_bytes(2))
         self.build()
         self.assertContains(self.metadata(), 'メタデータ付きの公開済みPDFがありません')
@@ -1521,6 +1520,24 @@ class ProceedingsBuildTests(TestCase):
         self.assertEqual(updated['title_ja'], '変更後')
         self.client.post(self.url, {'action': 'unpublish'})
         self.assertContains(self.metadata(), 'メタデータ付きの公開済みPDFがありません')
+
+    def test_metadata_excludes_withdrawn_presentations(self):
+        self.assign(self.talk)
+        missing = Presentation.objects.create(annual_meeting=self.meeting, submission_number='2',
+            program_number='ZZ02', title='PDFなし')
+        self.assign(missing, 2)
+        self.save_pdf(self.talk, self.pdf_bytes())
+        Presentation.objects.filter(pk=missing.pk).update(status=Presentation.Status.WITHDRAWN)
+        # A withdrawn presentation in another meeting must not affect this meeting.
+        Presentation.objects.filter(pk=self.other_talk.pk).update(status=Presentation.Status.WITHDRAWN)
+        self.build()
+        self.publish()
+        self.assertEqual([record['talk_id'] for record in self.metadata().json()['records']],
+                         ['FRP001'])
+        # Cancellation after publication is applied without rebuilding the PDFs.
+        Presentation.objects.filter(pk=self.talk.pk).update(
+            status=Presentation.Status.WITHDRAWN, program_number='FRP002')
+        self.assertEqual(self.metadata().json()['records'], [])
 
     def test_metadata_includes_only_available_public_slides(self):
         from django.core.files.base import ContentFile
